@@ -3,7 +3,7 @@
 # Prints the UDID of an available simulator for a platform, e.g. to boot it or stream its logs.
 #
 # Usage: bash scripts/ios/find-simulator.sh [platform]
-#   platform: iOS (default), iPadOS, tvOS, visionOS or watchOS
+#   platform: iOS (default) or iPadOS
 
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"

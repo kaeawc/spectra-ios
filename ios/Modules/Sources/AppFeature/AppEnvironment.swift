@@ -1,26 +1,44 @@
-import Connectivity
-import Dependencies
 import Foundation
-import Persistence
+import NetworkProbe
 
-/// Process-wide setup that must happen before any dependency is used.
+/// Launch-time choices the app target makes before building ``AppModel``.
 public enum AppEnvironment {
-    /// Launch argument that UI tests pass to get a deterministic app: an empty in-memory database
-    /// and a network that is always online.
+    /// Launch argument UI tests pass: the probe answers fixed results instead of using the
+    /// network, so the engine sees the same replay every run. The engine itself stays real.
     public static let uiTestingArgument = "--ui-testing"
 
-    /// Call once from the `App` initializer.
-    public static func bootstrap(arguments: [String] = ProcessInfo.processInfo.arguments) {
-        guard arguments.contains(uiTestingArgument) else { return }
-        let database: AppDatabase
-        do {
-            database = try .inMemory()
-        } catch {
-            fatalError("Unable to open an in-memory database for UI tests: \(error)")
-        }
-        prepareDependencies {
-            $0.appDatabase = database
-            $0.connectivity = .online
-        }
+    /// The probe for a launch with `arguments`.
+    public static func probe(arguments: [String] = ProcessInfo.processInfo.arguments) -> NetworkProbe {
+        arguments.contains(uiTestingArgument) ? .fixed(uiTestResults) : .live
     }
+
+    /// One ordinary host and one tracker host, at documentation-range addresses.
+    static let uiTestResults = [
+        ProbeResult(
+            url: URL(string: "https://example.com/")!,
+            outcome: .response(statusCode: 200),
+            milliseconds: 12,
+            connection: ObservedConnection(
+                host: "example.com",
+                remoteAddress: "203.0.113.1",
+                remotePort: 443,
+                localAddress: "192.0.2.10",
+                localPort: 50001,
+                networkProtocol: "h2",
+            ),
+        ),
+        ProbeResult(
+            url: URL(string: "https://graph.facebook.com/")!,
+            outcome: .response(statusCode: 400),
+            milliseconds: 15,
+            connection: ObservedConnection(
+                host: "graph.facebook.com",
+                remoteAddress: "203.0.113.2",
+                remotePort: 443,
+                localAddress: "192.0.2.10",
+                localPort: 50002,
+                networkProtocol: "h2",
+            ),
+        ),
+    ]
 }

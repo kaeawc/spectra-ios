@@ -1,103 +1,84 @@
-import Connectivity
-import Dependencies
 import Foundation
+import NetworkProbe
 import Observation
-import OSLog
-import Persistence
 
-/// State and behavior behind ``AppView``.
-///
-/// An `@Observable` class: SwiftUI re-renders exactly the views that read a property when it
-/// changes. Its collaborators come from `swift-dependencies`, so tests replace them with
-/// `withDependencies { ... } operation: { AppModel() }`.
+/// State and behavior behind ``AppView``: the engine's report and the network exercise.
 @Observable
 public final class AppModel {
-    public enum CheckState: Equatable {
+    public enum ExerciseState: Equatable {
         case idle
-        case checking
-        case finished([HostCheck])
+        case running
+        case finished
     }
 
-    /// The hosts ``runChecks()`` sends a `HEAD` request to.
-    public static let defaultHosts = [
-        URL(string: "https://www.apple.com")!,
-        URL(string: "https://example.com")!,
-    ]
-
-    public let hosts: [URL]
-    public private(set) var history = SessionHistory()
-    public private(set) var pathStatus: PathStatus?
-    public private(set) var checkState = CheckState.idle
-
-    @ObservationIgnored @Dependency(\.appDatabase) private var database
-    @ObservationIgnored @Dependency(\.connectivity) private var connectivity
-    @ObservationIgnored @Dependency(\.date.now) private var now
-
-    public init(hosts: [URL] = AppModel.defaultHosts) {
-        self.hosts = hosts
+    /// How many replayed packets the engine decoded, of how many were fed.
+    public struct Replay: Equatable {
+        public var connections = 0
+        public var packets = 0
+        public var decoded = 0
     }
 
-    /// Everything the root view does while it is on screen: records the launch, then keeps the
-    /// history and network status current until the calling task is cancelled.
-    public func task() async {
-        await recordLaunch()
-        await withDiscardingTaskGroup { group in
-            group.addTask { await self.observeHistory() }
-            group.addTask { await self.observePath() }
-            group.addTask { await self.runChecks() }
-        }
+    public let engine: EngineClient
+    public let probe: NetworkProbe
+    public let targets: [URL]
+
+    public private(set) var report: EngineReport?
+    public private(set) var exerciseState = ExerciseState.idle
+    public private(set) var probeResults: [ProbeResult] = []
+    public private(set) var replay = Replay()
+    public private(set) var persistOutcome: PersistOutcome?
+
+    @ObservationIgnored private let now: @Sendable () -> Date
+
+    public init(
+        engine: EngineClient,
+        probe: NetworkProbe,
+        targets: [URL] = NetworkProbe.defaultTargets,
+        now: @escaping @Sendable () -> Date = Date.init,
+    ) {
+        self.engine = engine
+        self.probe = probe
+        self.targets = targets
+        self.now = now
+        refresh()
     }
 
-    public func recordLaunch() async {
-        do {
-            try await database.recordLaunch(at: now)
-        } catch {
-            logger.error("Failed to record launch: \(error, privacy: .public)")
-        }
+    /// Reads the engine's report again.
+    public func refresh() {
+        report = engine.report(nowMicros())
     }
 
-    public func clearHistory() async {
-        do {
-            try await database.deleteAllSessions()
-        } catch {
-            logger.error("Failed to clear history: \(error, privacy: .public)")
-        }
+    /// Requests every target, replays each observed connection into the engine, then refreshes
+    /// the report and persists it.
+    public func exerciseNetwork() async {
+        guard exerciseState != .running else { return }
+        exerciseState = .running
+        probeResults = await probe.run(targets)
+        replay = feed(probeResults)
+        refresh()
+        persistOutcome = await engine.persist(nowMicros())
+        exerciseState = .finished
     }
 
-    /// Checks every host concurrently and publishes the results in ``hosts`` order.
-    public func runChecks() async {
-        checkState = .checking
-        let connectivity = connectivity
-        let results = await withTaskGroup(of: HostCheck.self) { group in
-            for url in hosts {
-                group.addTask { await connectivity.check(url) }
+    /// Feeds the replay packets of every observed connection, each connection at its own start.
+    func feed(_ results: [ProbeResult]) -> Replay {
+        var replay = Replay()
+        let start = nowMicros()
+        for (index, connection) in results.compactMap(\.connection).enumerated() {
+            guard let packets = SyntheticPackets.replay(connection) else { continue }
+            replay.connections += 1
+            for packet in packets {
+                replay.packets += 1
+                let timestamp = start + UInt64(index) * 10000 + packet.offsetMicros
+                if engine.ingest(packet.bytes, timestamp) {
+                    replay.decoded += 1
+                }
             }
-            var results: [URL: HostCheck] = [:]
-            for await check in group {
-                results[check.url] = check
-            }
-            return results
         }
-        checkState = .finished(hosts.compactMap { results[$0] })
+        return replay
     }
 
-    /// Keeps ``history`` in sync with the database until the calling task is cancelled.
-    public func observeHistory() async {
-        do {
-            for try await history in database.observeSessionHistory() {
-                self.history = history
-            }
-        } catch {
-            logger.error("Launch history observation failed: \(error, privacy: .public)")
-        }
-    }
-
-    /// Keeps ``pathStatus`` current until the calling task is cancelled.
-    public func observePath() async {
-        for await status in connectivity.pathUpdates() {
-            pathStatus = status
-        }
+    func nowMicros() -> UInt64 {
+        UInt64(max(0, now().timeIntervalSince1970 * 1_000_000))
     }
 }
-
-private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "AppFeature", category: "AppModel")

@@ -3,10 +3,11 @@
 # Builds the app for a simulator.
 #
 # Usage: bash scripts/ios/build.sh [platform] [configuration]
-#   platform:      iOS (default), iPadOS, tvOS, visionOS or watchOS
+#   platform:      iOS (default) or iPadOS
 #   configuration: Debug (default) or Release
 #
-# Building iOS also builds the watch app, which ships inside it.
+# The mobile-core bindings must be in place first: scripts/mobile-core/fetch.sh (the pinned
+# release) or scripts/mobile-core/use-local.sh (a local spectra build).
 
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"

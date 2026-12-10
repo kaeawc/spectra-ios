@@ -44,7 +44,8 @@ jobs:
 
   # ===========================================================================
   # Module tests on the macOS host: `swift test` in ios/Modules, no simulator.
-  # Quickest feedback on the package itself.
+  # Quickest feedback on the package itself. ios/Modules does not link the
+  # mobile-core XCFramework (iOS slices only), so it needs no bindings.
   # ===========================================================================
 
   package-tests:
@@ -69,11 +70,12 @@ jobs:
         run: swift test --parallel
 
   # ===========================================================================
-  # Build and test the app on every platform's simulator.
+  # Build and test the app on the iPhone and iPad simulators.
   #
-  # Each job generates the Xcode project with XcodeGen, then runs the module
-  # tests (Swift Testing) and the UI tests (XCTest) through the app scheme.
-  # SwiftPM checkouts are cached per Xcode version and Package.swift.
+  # Each job fetches the pinned mobile-core release's Swift bindings, generates
+  # the Xcode project with XcodeGen, then runs the module tests (Swift Testing)
+  # and the UI tests (XCTest) through the app scheme. SwiftPM checkouts and the
+  # XCFramework are cached per Xcode version and package manifests.
   # ===========================================================================
 
   test:
@@ -83,15 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [iOS, iPadOS, tvOS, visionOS, watchOS]
-        include:
-          # On GitHub-hosted runners the visionOS simulator often exceeds XCUITest's app launch
-          # timeout, so CI runs only the module tests there; run the UI tests locally.
-          - platform: visionOS
-            unit_tests_only: true
-          # The watch app has no UI tests.
-          - platform: watchOS
-            unit_tests_only: true
+        platform: [iOS, iPadOS]
     steps:
       - uses: actions/checkout@v7
 
@@ -103,6 +97,11 @@ jobs:
           install_args: xcodegen
           cache: true
 
+      - name: Fetch mobile-core bindings
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/mobile-core/fetch.sh
+
       - name: Generate Xcode project
         run: bash scripts/ios/xcodegen-generate.sh
 
@@ -110,7 +109,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: build/DerivedData/SourcePackages
-          key: spm-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('ios/Modules/Package.swift', 'ios/StarterApp/project.yml') }}
+          key: spm-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('ios/Modules/Package.swift', 'ios/MobileCore/Package.swift', 'ios/Spectra/project.yml') }}
           restore-keys: spm-xcode${{ env.XCODE_VERSION }}-
 
       - name: Pick a simulator
@@ -120,7 +119,6 @@ jobs:
       - name: Test
         env:
           SIMULATOR_ID: ${{ steps.simulator.outputs.id }}
-          UNIT_TESTS_ONLY: ${{ matrix.unit_tests_only || false }}
         run: bash scripts/ios/test.sh "${{ matrix.platform }}"
 
       - name: Build Release
@@ -129,14 +127,14 @@ jobs:
 
       # Screenshots the UI tests attach (one per screen), handy for reviewing UI changes.
       - name: Export screenshots
-        if: always() && !matrix.unit_tests_only
+        if: always()
         run: |
           xcrun xcresulttool export attachments \
             --path "build/${{ matrix.platform }}.xcresult" \
             --output-path "build/screenshots/${{ matrix.platform }}"
 
       - name: Upload screenshots
-        if: always() && !matrix.unit_tests_only
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: screenshots-${{ matrix.platform }}
@@ -157,6 +155,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: crash-logs-${{ matrix.platform }}
-          path: ~/Library/Logs/DiagnosticReports/StarterApp*
+          path: ~/Library/Logs/DiagnosticReports/Spectra*
           if-no-files-found: ignore
           retention-days: 7

@@ -1,0 +1,78 @@
+# XcodeGen spec for the app shell. The .xcodeproj is generated (`bash scripts/ios/xcodegen-generate.sh`)
+# and never committed, so there are no project-file merge conflicts. Build settings live in
+# Configurations/*.xcconfig; app code lives in the local Swift packages at ../Modules (UI, network
+# probe) and ../MobileCore (the spectra mobile-core binary and its Swift bindings).
+name: Spectra
+
+options:
+  xcodeVersion: "26.0"
+  developmentLanguage: en
+  createIntermediateGroups: true
+  groupSortPosition: top
+  # Only per-target platform defaults (SDKROOT, TARGETED_DEVICE_FAMILY, runpath search paths, ...)
+  # come from XcodeGen; project-wide settings come from the xcconfig files below.
+  settingPresets: targets
+
+configFiles:
+  Debug: Configurations/Debug.xcconfig
+  Release: Configurations/Release.xcconfig
+
+packages:
+  Modules:
+    path: ../Modules
+  MobileCore:
+    path: ../MobileCore
+
+targets:
+  Spectra:
+    type: application
+    # iPhone and iPad only.
+    platform: iOS
+    configFiles:
+      Debug: Configurations/App.xcconfig
+      Release: Configurations/App.xcconfig
+    sources:
+      - path: App
+    dependencies:
+      - package: Modules
+        product: AppFeature
+      - package: MobileCore
+        product: SpectraCore
+
+  SpectraUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    configFiles:
+      Debug: Configurations/UITests.xcconfig
+      Release: Configurations/UITests.xcconfig
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Spectra
+
+schemes:
+  Spectra:
+    build:
+      targets:
+        Spectra: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      gatherCoverageData: true
+      coverageTargets:
+        - Spectra
+        - package: Modules/AppFeature
+        - package: Modules/NetworkProbe
+      targets:
+        # Unit tests (Swift Testing) for every module in ../Modules. Add new test targets here.
+        - package: Modules/AppFeatureTests
+        - package: Modules/NetworkProbeTests
+        # UI tests (XCTest) against the real app.
+        - name: SpectraUITests
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release

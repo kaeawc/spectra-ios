@@ -2,13 +2,13 @@
 #
 # Shared helpers for the xcodebuild scripts in this directory. Source it; don't run it.
 #
-# Platforms: iOS (iPhone), iPadOS (iPad), tvOS, visionOS, watchOS.
+# Platforms: iOS (iPhone), iPadOS (iPad).
 
 # Variables set here are used by the scripts that source this file.
 # shellcheck disable=SC2034
 
 PROJECT_ROOT="$(git rev-parse --show-toplevel)"
-PROJECT_PATH="$PROJECT_ROOT/ios/StarterApp/StarterApp.xcodeproj"
+PROJECT_PATH="$PROJECT_ROOT/ios/Spectra/Spectra.xcodeproj"
 DERIVED_DATA_PATH="${DERIVED_DATA_PATH:-$PROJECT_ROOT/build/DerivedData}"
 
 # Flags for every xcodebuild invocation: no signing (simulator only), no index store (smaller,
@@ -31,13 +31,10 @@ require_project() {
 # Sets SCHEME, SIMULATOR_PLATFORM (for -destination), SIMULATOR_SDK and DEVICE_PREFIX for "$1".
 resolve_platform() {
   case "$1" in
-    iOS) SCHEME=StarterApp SIMULATOR_PLATFORM="iOS Simulator" SIMULATOR_SDK=iphonesimulator DEVICE_PREFIX="iPhone" ;;
-    iPadOS) SCHEME=StarterApp SIMULATOR_PLATFORM="iOS Simulator" SIMULATOR_SDK=iphonesimulator DEVICE_PREFIX="iPad" ;;
-    tvOS) SCHEME=StarterApp SIMULATOR_PLATFORM="tvOS Simulator" SIMULATOR_SDK=appletvsimulator DEVICE_PREFIX="Apple TV" ;;
-    visionOS) SCHEME=StarterApp SIMULATOR_PLATFORM="visionOS Simulator" SIMULATOR_SDK=xrsimulator DEVICE_PREFIX="Apple Vision" ;;
-    watchOS) SCHEME=StarterAppWatch SIMULATOR_PLATFORM="watchOS Simulator" SIMULATOR_SDK=watchsimulator DEVICE_PREFIX="Apple Watch" ;;
+    iOS) SCHEME=Spectra SIMULATOR_PLATFORM="iOS Simulator" SIMULATOR_SDK=iphonesimulator DEVICE_PREFIX="iPhone" ;;
+    iPadOS) SCHEME=Spectra SIMULATOR_PLATFORM="iOS Simulator" SIMULATOR_SDK=iphonesimulator DEVICE_PREFIX="iPad" ;;
     *)
-      echo "Unknown platform '$1'. Use one of: iOS, iPadOS, tvOS, visionOS, watchOS." >&2
+      echo "Unknown platform '$1'. Use one of: iOS, iPadOS." >&2
       exit 1
       ;;
   esac
@@ -55,10 +52,10 @@ import json, re, sys
 prefix, sdk_version = sys.argv[1], sys.argv[2]
 runtimes = []
 for runtime, devices in json.load(sys.stdin)["devices"].items():
-    match = re.search(r"SimRuntime\.(iOS|tvOS|xrOS|watchOS)-(\d+(?:-\d+)*)$", runtime)
+    match = re.search(r"SimRuntime\.iOS-(\d+(?:-\d+)*)$", runtime)
     candidates = [d for d in devices if d["name"].startswith(prefix)]
     if match and candidates:
-        version = tuple(int(part) for part in match.group(2).split("-"))
+        version = tuple(int(part) for part in match.group(1).split("-"))
         runtimes.append((version, candidates[0]["udid"]))
 
 wanted = tuple(int(part) for part in sdk_version.split(".")) if sdk_version else None

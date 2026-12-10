@@ -2,7 +2,7 @@
 #
 # Fails when an app icon has an empty slot or points at a missing file. App Store Connect rejects
 # archives with missing icons, while simulator builds only warn, so catch it in lint.
-# Checks every AppIcon*.appiconset, .brandassets (tvOS) and .solidimagestack (visionOS).
+# Checks every AppIcon*.appiconset (and any .brandassets or .solidimagestack, should one return).
 # Needs jq (preinstalled on macOS 15+ and GitHub's runners).
 
 set -uo pipefail

@@ -2,8 +2,9 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-A template for new Apple-platform apps: one SwiftUI codebase for iPhone, iPad, Apple Watch, Apple TV
-and Apple Vision Pro. README.md is the user-facing guide; this file is the short version for agents.
+Spectra for iPhone and iPad: a SwiftUI shell around the spectra mobile-core engine (Rust, UniFFI
+bindings, consumed as a pinned SwiftPM binary target). README.md is the user-facing guide; this file
+is the short version for agents.
 
 ## Common Commands
 
@@ -11,14 +12,22 @@ and Apple Vision Pro. README.md is the user-facing guide; this file is the short
 ```bash
 brew bundle && mise install            # tools; versions pinned in mise.toml
 git config core.hooksPath .githooks    # pre-commit lint, regenerate project on checkout/merge
-bash scripts/ios/xcodegen-generate.sh  # generate ios/StarterApp/StarterApp.xcodeproj (never committed)
+bash scripts/mobile-core/fetch.sh      # Swift bindings of the pinned mobile-core release (untracked)
+bash scripts/ios/xcodegen-generate.sh  # generate ios/Spectra/Spectra.xcodeproj (never committed)
 ```
 
-### Build and test (platform: iOS | iPadOS | tvOS | visionOS | watchOS, default iOS)
+### mobile-core
+```bash
+bash scripts/mobile-core/pin.sh <tag>          # pin another kaeawc/spectra prerelease (tag + checksum)
+bash scripts/mobile-core/use-local.sh <spectra> # copy a local build into ios/MobileCore/LocalBinaries
+SPECTRA_MOBILE_CORE=local bash scripts/ios/build.sh  # build against that local copy
+```
+
+### Build and test (platform: iOS | iPadOS, default iOS)
 ```bash
 bash scripts/ios/build.sh [platform] [Debug|Release]  # simulator build
 bash scripts/ios/test.sh [platform]                   # module tests + UI tests on a simulator
-UNIT_TESTS_ONLY=true bash scripts/ios/test.sh tvOS    # skip UI tests
+UNIT_TESTS_ONLY=true bash scripts/ios/test.sh         # skip UI tests
 (cd ios/Modules && swift test)                        # module tests on the Mac host, no simulator
 ```
 
@@ -30,22 +39,23 @@ bash scripts/format.sh  # SwiftFormat + SwiftLint --fix
 
 ## Architecture
 
-- **`ios/Modules`** — local Swift package holding all app code:
-  - `AppFeature` — SwiftUI views (`AppView`, an adaptive `TabView`; `StatusView`; `HistoryView`) and the `@Observable` `AppModel`;
-    `.defaultIsolation(MainActor.self)`. `AppEnvironment.bootstrap()` swaps in fakes for `--ui-testing`.
-  - `Connectivity` — `ConnectivityClient` (struct of closures): `NWPathMonitor` path updates + Alamofire `HEAD` checks.
-  - `Persistence` — `AppDatabase` over GRDB: `Session` record, `DatabaseMigrator`, `ValueObservation` as `AsyncSequence`.
-  - Each client module registers a `swift-dependencies` key with live/preview/test values. Test values
-    fail on use (connectivity) or are fresh in-memory databases (persistence).
-- **`ios/StarterApp`** — XcodeGen spec (`project.yml`) and thin app shells:
-  - `StarterApp` target: iOS/iPadOS + tvOS + visionOS via `supportedDestinations`; embeds the watch app (iOS only).
-  - `StarterAppWatch` target: watchOS app, independent of the phone.
-  - `StarterAppUITests`: XCTest UI tests; the app is launched with `--ui-testing`.
-  - Schemes `StarterApp` and `StarterAppWatch` list the package test targets (`package: Modules/<Name>Tests`);
-    add new test targets there.
-- **Build settings** live in `ios/StarterApp/Configurations/*.xcconfig` (`settingPresets: targets` keeps
+- **`ios/Modules`** — local Swift package with the app's own code; never links the engine, so it tests on the Mac:
+  - `AppFeature` — the one screen (`AppView`), the `@Observable` `AppModel`, and `EngineClient` (struct of
+    closures: the engine as the UI sees it) with plain report types; `.defaultIsolation(MainActor.self)`.
+    `AppEnvironment.probe()` answers fixed probe results for `--ui-testing`.
+  - `NetworkProbe` — `NetworkProbe` (URLSession requests + `URLSessionTaskMetrics`) and `SyntheticPackets`,
+    which replays an observed connection into the engine as a DNS answer + TCP SYN/SYN-ACK (or QUIC datagrams).
+- **`ios/MobileCore`** — local Swift package, iOS only: `SpectraMobileCore` binary target (pinned release URL +
+  checksum; `SPECTRA_MOBILE_CORE=local` switches to `LocalBinaries/`) and `SpectraCore`, which compiles the
+  fetched `Generated/SpectraMobileCore.swift` (Swift 5 mode) plus `MobileCoreBuild` (tag, source).
+- **`ios/Spectra`** — XcodeGen spec (`project.yml`) and the app shell:
+  - `Spectra` target (iOS: iPhone + iPad). `LiveEngineClient` builds the `Engine` (store in Application
+    Support) and maps the generated types to `AppFeature`'s; it is the only code importing `SpectraCore`.
+  - `SpectraUITests`: XCTest UI tests; the app is launched with `--ui-testing`.
+  - Scheme `Spectra` lists the package test targets (`package: Modules/<Name>Tests`); add new test targets there.
+- **Build settings** live in `ios/Spectra/Configurations/*.xcconfig` (`settingPresets: targets` keeps
   XcodeGen out of project-level settings). Identity (`APP_NAME`, `BUNDLE_ID_PREFIX`, ...) is in `Shared.xcconfig`.
-  Deployment targets there must match `platforms` in `Package.swift`.
+  The deployment target there must match `platforms` in both `Package.swift` files.
 - **Swift settings** (same in Package.swift and Shared.xcconfig): Swift 6 language mode, approachable
   concurrency (`NonisolatedNonsendingByDefault`, `InferIsolatedConformances`), `ExistentialAny`,
   `MemberImportVisibility` (every module whose members you use needs an explicit `import`).
@@ -55,8 +65,8 @@ bash scripts/format.sh  # SwiftFormat + SwiftLint --fix
 
 - **Lint** (ubuntu): `scripts/lint.sh` with mise-installed tools (`swiftlint-static` on Linux).
 - **Package tests** (macos-26): `swift test` in `ios/Modules`.
-- **Test** matrix (macos-26, Xcode `XCODE_VERSION`): iOS, iPadOS, tvOS, visionOS, watchOS — generate project,
-  `scripts/ios/test.sh <platform>`; iOS also builds Release. xcresult + crash logs uploaded on failure.
+- **Test** matrix (macos-26, Xcode `XCODE_VERSION`): iOS, iPadOS — fetch the mobile-core bindings, generate
+  project, `scripts/ios/test.sh <platform>`; iOS also builds Release. xcresult + crash logs uploaded on failure.
 - Renovate (`.github/renovate.json`) updates Package.swift, GitHub Actions and mise.toml. Xcode is bumped by hand.
 
 ## Code Style
@@ -100,12 +110,12 @@ extension ProcessInfo {
 # Stream live logs from the booted simulator, filtered to this app
 xcrun simctl spawn booted log stream \
   --level debug --style compact \
-  --predicate 'subsystem BEGINSWITH "com.example.StarterApp"'
+  --predicate 'subsystem BEGINSWITH "io.github.kaeawc.Spectra"'
 
 # Historical logs from the last hour
 xcrun simctl spawn booted log show \
   --last 1h --style compact \
-  --predicate 'subsystem BEGINSWITH "com.example.StarterApp"'
+  --predicate 'subsystem BEGINSWITH "io.github.kaeawc.Spectra"'
 
 # Collect a .logarchive as an artifact
 xcrun simctl spawn booted log collect \
@@ -114,10 +124,10 @@ xcrun simctl spawn booted log collect \
 
 ### Useful simctl Commands
 ```bash
-xcrun simctl launch booted com.example.StarterApp      # launch app
-xcrun simctl launch --console booted com.example.StarterApp  # with stdout
-xcrun simctl get_app_container booted com.example.StarterApp data  # data dir
-xcrun simctl privacy booted grant location com.example.StarterApp  # permissions
+xcrun simctl launch booted io.github.kaeawc.Spectra      # launch app
+xcrun simctl launch --console booted io.github.kaeawc.Spectra  # with stdout
+xcrun simctl get_app_container booted io.github.kaeawc.Spectra data  # data dir
+xcrun simctl privacy booted grant location io.github.kaeawc.Spectra  # permissions
 xcrun simctl delete unavailable                                  # free disk space
 ```
 
@@ -135,4 +145,4 @@ xcrun xcresulttool get test-results tests \
   | jq '[.. | objects | select(.testStatus? == "Failure") | .nodeIdentifier]'
 ```
 
-Crash logs for simulator runs land in `~/Library/Logs/DiagnosticReports/StarterApp*.crash`.
+Crash logs for simulator runs land in `~/Library/Logs/DiagnosticReports/Spectra*.crash`.

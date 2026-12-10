@@ -1,98 +1,89 @@
-import AppFeature
-import Connectivity
-import Dependencies
-import DependenciesTestSupport
+@testable import AppFeature
 import Foundation
-import Persistence
+import NetworkProbe
+import Synchronization
 import Testing
 
-/// Each test gets a fresh in-memory database (`AppDatabase.testValue`) and a fixed clock. Network
-/// access fails a test unless it overrides `\.connectivity` with its own trait.
-@Suite(.dependency(\.date.now, Date(timeIntervalSince1970: 1_234_567_890)))
 struct AppModelTests {
-    @Test
-    func `records a launch at the current date`() async throws {
-        let model = AppModel()
+    /// An engine that records what it is fed and reports how many packets it saw.
+    nonisolated final class FakeEngine: Sendable {
+        let fed = Mutex<[(Data, UInt64)]>([])
+        let persisted = Mutex<[UInt64]>([])
 
-        await model.recordLaunch()
-
-        @Dependency(\.appDatabase) var database
-        let history = try await database.sessionHistory()
-        #expect(history.total == 1)
-        #expect(history.recent.first?.launchedAt == Date(timeIntervalSince1970: 1_234_567_890))
-    }
-
-    @Test
-    func `history follows the database`() async throws {
-        let model = AppModel()
-        let observation = Task { await model.observeHistory() }
-        defer { observation.cancel() }
-
-        await model.recordLaunch()
-        try await waitUntil { model.history.total == 1 }
-
-        await model.clearHistory()
-        try await waitUntil { model.history.recent.isEmpty }
-        #expect(model.history.total == 0)
-    }
-
-    @Test(.dependency(\.connectivity, .oneHostDown))
-    func `checks every host and keeps their order`() async {
-        let model = AppModel(hosts: [.downHost, .upHost])
-        #expect(model.checkState == .idle)
-
-        await model.runChecks()
-
-        #expect(model.checkState == .finished([
-            HostCheck(url: .downHost, outcome: .unreachable(reason: "Timed out")),
-            HostCheck(url: .upHost, outcome: .reachable(statusCode: 200)),
-        ]))
-    }
-
-    @Test(.dependency(\.connectivity, .offline))
-    func `publishes the path status`() async {
-        let model = AppModel()
-        #expect(model.pathStatus == nil)
-
-        await model.observePath()
-
-        #expect(model.pathStatus == .offline)
-    }
-}
-
-/// Test fixtures are used from @Sendable closures, so they opt out of this target's default
-/// main-actor isolation.
-extension URL {
-    fileprivate nonisolated static let upHost = URL(string: "https://up.test")!
-    fileprivate nonisolated static let downHost = URL(string: "https://down.test")!
-}
-
-extension ConnectivityClient {
-    /// Online, but `URL.downHost` times out while every other host answers `200`.
-    fileprivate nonisolated static let oneHostDown = ConnectivityClient(
-        pathUpdates: { AsyncStream { $0.finish() } },
-        check: { url in
-            url == .downHost
-                ? HostCheck(url: url, outcome: .unreachable(reason: "Timed out"))
-                : HostCheck(url: url, outcome: .reachable(statusCode: 200))
-        },
-    )
-}
-
-/// Polls `condition` until it holds, recording an issue if it doesn't within `timeout`.
-private func waitUntil(
-    timeout: Duration = .seconds(5),
-    sourceLocation: SourceLocation = #_sourceLocation,
-    _ condition: () -> Bool,
-)
-    async throws
-{
-    let deadline = ContinuousClock.now + timeout
-    while !condition() {
-        guard ContinuousClock.now < deadline else {
-            Issue.record("Condition not met within \(timeout)", sourceLocation: sourceLocation)
-            return
+        var client: EngineClient {
+            EngineClient(
+                info: EngineInfo(coreVersion: "mobile-core-v0.0.0-test", source: "test", storePath: nil),
+                report: { _ in
+                    EngineReport(
+                        capabilities: CoreCapabilities(
+                            tier: "store",
+                            trackers: true,
+                            persistence: true,
+                            packetCapture: false,
+                        ),
+                        stats: [Stat(id: "packets", label: "Packets", value: UInt64(self.fed.withLock(\.count)))],
+                        flows: [],
+                        findings: [],
+                        intel: nil,
+                    )
+                },
+                ingest: { packet, timestamp in
+                    self.fed.withLock { $0.append((packet, timestamp)) }
+                    return true
+                },
+                persist: { now in
+                    self.persisted.withLock { $0.append(now) }
+                    return .saved(issueIDs: ["issue-1"])
+                },
+            )
         }
-        try await Task.sleep(for: .milliseconds(10))
+    }
+
+    nonisolated static let start = Date(timeIntervalSince1970: 1_700_000_000)
+
+    @Test
+    func `the model reads the report on creation`() {
+        let engine = FakeEngine()
+        let model = AppModel(engine: engine.client, probe: .fixed([]), now: { Self.start })
+        #expect(model.report?.capabilities.tier == "store")
+        #expect(model.report?.stat("packets") == 0)
+    }
+
+    @Test
+    func `exercising replays each observed connection, then persists`() async {
+        let engine = FakeEngine()
+        let failed = ProbeResult(
+            url: URL(string: "https://down.example/")!,
+            outcome: .failure("offline"),
+            milliseconds: 1,
+            connection: nil,
+        )
+        let probe = NetworkProbe.fixed(AppEnvironment.uiTestResults + [failed])
+        let model = AppModel(engine: engine.client, probe: probe, now: { Self.start })
+
+        await model.exerciseNetwork()
+
+        #expect(model.exerciseState == .finished)
+        #expect(model.probeResults.count == 3)
+        #expect(model.replay == AppModel.Replay(connections: 2, packets: 6, decoded: 6))
+        #expect(model.report?.stat("packets") == 6)
+        #expect(model.persistOutcome == .saved(issueIDs: ["issue-1"]))
+
+        let micros: UInt64 = 1_700_000_000_000_000
+        let timestamps = engine.fed.withLock { $0.map(\.1) }
+        #expect(timestamps == [micros, micros + 1000, micros + 2000, micros + 10000, micros + 11000, micros + 12000])
+        #expect(engine.persisted.withLock(\.self) == [micros])
+    }
+
+    @Test
+    func `an engine that failed to start reports nothing and refuses to persist`() async {
+        let info = EngineInfo(coreVersion: "v", source: "release", storePath: nil, error: "no store")
+        let model = AppModel(engine: .unavailable(info), probe: .fixed(AppEnvironment.uiTestResults))
+        #expect(model.report == nil)
+
+        await model.exerciseNetwork()
+        #expect(model.replay.decoded == 0)
+        #expect(model.replay.packets == 6)
+        #expect(model.persistOutcome == .failed("no store"))
     }
 }

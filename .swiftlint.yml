@@ -13,6 +13,9 @@ excluded:
   - ios/**/Pods
   - ios/**/Carthage
   - ios/**/.swiftpm
+  # mobile-core's UniFFI-generated bindings (fetched, never committed)
+  - ios/MobileCore/Sources/SpectraCore/Generated
+  - ios/MobileCore/LocalBinaries
 
 # Disable rules that overlap with SwiftFormat (formatting is handled by SwiftFormat)
 disabled_rules:
