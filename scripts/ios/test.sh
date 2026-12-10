@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
 # Builds and runs the tests on a simulator: the Swift Testing suites of every module in
-# ios/Modules, plus the XCTest UI tests (except on watchOS, which has none).
+# ios/Modules, plus the XCTest UI tests.
 #
 # Usage: bash scripts/ios/test.sh [platform]
-#   platform: iOS (default), iPadOS, tvOS, visionOS or watchOS
+#   platform: iOS (default) or iPadOS
 #
 # Environment:
 #   UNIT_TESTS_ONLY=true   skip the UI tests
@@ -23,8 +23,8 @@ result_bundle="${RESULT_BUNDLE_PATH:-$PROJECT_ROOT/build/$platform.xcresult}"
 rm -rf "$result_bundle"
 
 extra_flags=()
-if [[ "${UNIT_TESTS_ONLY:-false}" == "true" && "$SCHEME" == "StarterApp" ]]; then
-  extra_flags+=(-skip-testing:StarterAppUITests)
+if [[ "${UNIT_TESTS_ONLY:-false}" == "true" ]]; then
+  extra_flags+=(-skip-testing:SpectraUITests)
 fi
 
 # Boot the simulator and wait until it has fully started. Left to xcodebuild, a freshly created

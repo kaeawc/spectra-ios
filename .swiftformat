@@ -5,7 +5,7 @@
 --swiftversion 6.2
 
 # File options
---exclude ios/**/build,ios/**/DerivedData,ios/**/.build,ios/**/Pods,ios/**/Carthage
+--exclude build,ios/**/build,ios/**/DerivedData,ios/**/.build,ios/**/Pods,ios/**/Carthage,ios/MobileCore/Sources/SpectraCore/Generated,ios/MobileCore/LocalBinaries
 
 # Indentation
 --indent 4
